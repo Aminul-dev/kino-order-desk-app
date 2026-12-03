@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/api_service.dart';
+import '../services/notification_service.dart';
 import 'login_screen.dart';
 import 'order_details_screen.dart';
 
@@ -34,6 +35,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     ApiService.getSiteUrl().then((u) {
       if (mounted) setState(() => _siteUrl = u);
     });
+    NotificationService.ensureStarted();
     _loadData();
   }
 
@@ -545,9 +547,27 @@ class _OrdersScreenState extends State<OrdersScreen> {
           ),
           Card(
             child: ListTile(
+              leading: const Icon(Icons.notifications_active, color: Color(0xFF16A34A)),
+              title: const Text('Live Order Alerts', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('Active for Cancelled, Returned & Completed orders'),
+              trailing: TextButton(
+                onPressed: () async {
+                  await NotificationService.showTestNotification();
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Test notification sent')),
+                  );
+                },
+                child: const Text('Test'),
+              ),
+            ),
+          ),
+          Card(
+            child: ListTile(
               leading: const Icon(Icons.logout, color: Color(0xFFDC2626)),
               title: const Text('Switch Store / Logout', style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
               onTap: () async {
+                await NotificationService.stop();
                 await ApiService.logout();
                 if (!mounted) return;
                 Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const LoginScreen()));

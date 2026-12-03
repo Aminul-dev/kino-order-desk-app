@@ -25,7 +25,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate Android platform files and ensure permissions
+      - name: Generate Android platform files and configure permissions & desugaring
         run: |
           if [ ! -d "android" ]; then
             flutter create . --platforms=android --org bd.kino --project-name kino_order_desk
@@ -38,6 +38,11 @@ jobs:
           perms = [
               "android.permission.INTERNET",
               "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+              "android.permission.WAKE_LOCK",
+              "android.permission.RECEIVE_BOOT_COMPLETED",
           ]
           missing = [
               f'    <uses-permission android:name="{p}" />'
@@ -45,12 +50,52 @@ jobs:
               if p not in text
           ]
           if missing:
-              block = "\n".join(missing) + "\n    <application"
               if "<application" not in text:
                   raise SystemExit("ERROR: <application tag not found in AndroidManifest.xml")
-              text = text.replace("<application", block, 1)
-              manifest_path.write_text(text, encoding="utf-8")
-          print(manifest_path.read_text(encoding="utf-8"))
+              text = text.replace("<application", "\n".join(missing) + "\n    <application", 1)
+
+          service_tag = (
+              '        <service\n'
+              '            android:name="id.flutter.flutter_background_service.BackgroundService"\n'
+              '            android:foregroundServiceType="dataSync" />\n'
+          )
+          if "id.flutter.flutter_background_service.BackgroundService" not in text:
+              if "</application>" not in text:
+                  raise SystemExit("ERROR: </application> tag not found in AndroidManifest.xml")
+              text = text.replace("</application>", service_tag + "    </application>", 1)
+
+          manifest_path.write_text(text, encoding="utf-8")
+          print("=== AndroidManifest.xml ===")
+          print(text)
+
+          kts_path = Path("android/app/build.gradle.kts")
+          groovy_path = Path("android/app/build.gradle")
+          if kts_path.exists():
+              g = kts_path.read_text(encoding="utf-8")
+              if "isCoreLibraryDesugaringEnabled" not in g:
+                  g = g.replace(
+                      "compileOptions {",
+                      "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
+                      1,
+                  )
+              if "desugar_jdk_libs" not in g:
+                  g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")\n}\n'
+              kts_path.write_text(g, encoding="utf-8")
+              print("=== build.gradle.kts ===")
+              print(g)
+          elif groovy_path.exists():
+              g = groovy_path.read_text(encoding="utf-8")
+              if "coreLibraryDesugaringEnabled" not in g:
+                  g = g.replace(
+                      "compileOptions {",
+                      "compileOptions {\n        coreLibraryDesugaringEnabled true",
+                      1,
+                  )
+              if "desugar_jdk_libs" not in g:
+                  g += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'\n}\n"
+              groovy_path.write_text(g, encoding="utf-8")
+              print("=== build.gradle ===")
+              print(g)
           EOF
 
       - name: Install dependencies
@@ -59,13 +104,15 @@ jobs:
       - name: Build Release APK
         run: flutter build apk --release
 
-      - name: Verify INTERNET permission in compiled APK
+      - name: Verify permissions in compiled APK
         run: |
           AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$AAPT2" ]; then
             echo "Checking permissions with $AAPT2"
             "$AAPT2" dump permissions build/app/outputs/flutter-apk/app-release.apk | tee /tmp/apk-perms.txt
             grep -q "android.permission.INTERNET" /tmp/apk-perms.txt
+            grep -q "android.permission.POST_NOTIFICATIONS" /tmp/apk-perms.txt
+            grep -q "android.permission.FOREGROUND_SERVICE" /tmp/apk-perms.txt
           else
             echo "aapt2 not found; verifying AndroidManifest.xml contains INTERNET"
             grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml
@@ -74,5 +121,5 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kino-order-desk-v1.0.1-apk
+          name: kino-order-desk-v1.0.2-apk
           path: build/app/outputs/flutter-apk/app-release.apk

@@ -5,11 +5,12 @@ import 'package:http/io_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ApiService {
-  static const String appVersion = 'v1.0.1+2';
+  static const String appVersion = 'v1.0.2+3';
   static const String defaultSiteUrl = 'https://kino.bd';
   static const String _siteUrlKey = 'kino_app_site_url';
   static const String _tokenKey = 'kino_app_token';
   static const String _userKey = 'kino_app_user';
+  static const String _lastNotifIdKey = 'kino_app_last_notif_id';
 
   static final Map<String, String> _dohCache = {};
 
@@ -41,6 +42,7 @@ class ApiService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_tokenKey);
     await prefs.remove(_userKey);
+    await prefs.remove(_lastNotifIdKey);
   }
 
   static bool _isHostLookupError(Object err) {
@@ -222,6 +224,7 @@ class ApiService {
       await prefs.setString(_siteUrlKey, normalizedSite);
       await prefs.setString(_tokenKey, data['token'].toString());
       await prefs.setString(_userKey, jsonEncode(data['user'] ?? {}));
+      await initNotificationCursor();
       return data;
     }
     throw Exception(data['message'] ?? 'Login failed');
@@ -390,5 +393,58 @@ class ApiService {
       fallbackError: 'Failed to create order',
     );
     return (data['order_id'] as num).toInt();
+  }
+
+  static Future<void> initNotificationCursor() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString(_tokenKey);
+      if (token == null || token.isEmpty) return;
+      final baseUrl = await _apiBase();
+      final data = await _requestJson(
+        'GET',
+        Uri.parse('$baseUrl/notifications').replace(queryParameters: {'init': '1'}),
+        headers: await _authHeaders(),
+        fallbackError: 'Failed to sync notifications',
+      );
+      final latestId = (data['latest_id'] as num?)?.toInt() ?? 0;
+      await prefs.setInt(_lastNotifIdKey, latestId);
+    } catch (_) {
+      // Ignore if endpoint is not yet deployed or temporarily unreachable
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchNewNotifications() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final token = prefs.getString(_tokenKey);
+    if (token == null || token.isEmpty) return [];
+
+    if (!prefs.containsKey(_lastNotifIdKey)) {
+      await initNotificationCursor();
+      return [];
+    }
+
+    final sinceId = prefs.getInt(_lastNotifIdKey) ?? 0;
+    final baseUrl = await _apiBase();
+    final data = await _requestJson(
+      'GET',
+      Uri.parse('$baseUrl/notifications').replace(
+        queryParameters: {'since_id': sinceId.toString()},
+      ),
+      headers: await _authHeaders(),
+      fallbackError: 'Failed to check notifications',
+    );
+
+    final latestId = (data['latest_id'] as num?)?.toInt() ?? sinceId;
+    if (latestId > sinceId) {
+      await prefs.setInt(_lastNotifIdKey, latestId);
+    }
+
+    final rawEvents = data['events'] as List<dynamic>? ?? [];
+    return rawEvents
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
   }
 }
