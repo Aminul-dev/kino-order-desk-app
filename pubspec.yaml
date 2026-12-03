@@ -1,7 +1,7 @@
 name: kino_order_desk
 description: Kino.bd Order Desk Android App connected to WooCommerce Order Desk REST API.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: '>=3.2.0 <4.0.0'

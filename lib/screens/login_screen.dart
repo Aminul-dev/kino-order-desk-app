@@ -41,7 +41,7 @@ class _LoginScreenState extends State<LoginScreen> {
         MaterialPageRoute(builder: (_) => const OrdersScreen()),
       );
     } catch (e) {
-      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      setState(() => _error = e.toString().replaceFirst(RegExp(r'^Exception:\s*'), ''));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -138,6 +138,12 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: _loading
                           ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                           : const Text('Connect & Sign In', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'App ${ApiService.appVersion}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
                     ),
                   ],
                 ),

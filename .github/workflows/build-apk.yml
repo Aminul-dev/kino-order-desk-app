@@ -25,14 +25,33 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate Android platform files if missing
+      - name: Generate Android platform files and ensure permissions
         run: |
           if [ ! -d "android" ]; then
             flutter create . --platforms=android --org bd.kino --project-name kino_order_desk
           fi
-          if ! grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml; then
-            sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
-          fi
+          python3 - << 'EOF'
+          from pathlib import Path
+
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest_path.read_text(encoding="utf-8")
+          perms = [
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+          ]
+          missing = [
+              f'    <uses-permission android:name="{p}" />'
+              for p in perms
+              if p not in text
+          ]
+          if missing:
+              block = "\n".join(missing) + "\n    <application"
+              if "<application" not in text:
+                  raise SystemExit("ERROR: <application tag not found in AndroidManifest.xml")
+              text = text.replace("<application", block, 1)
+              manifest_path.write_text(text, encoding="utf-8")
+          print(manifest_path.read_text(encoding="utf-8"))
+          EOF
 
       - name: Install dependencies
         run: flutter pub get
@@ -40,8 +59,20 @@ jobs:
       - name: Build Release APK
         run: flutter build apk --release
 
+      - name: Verify INTERNET permission in compiled APK
+        run: |
+          AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$AAPT2" ]; then
+            echo "Checking permissions with $AAPT2"
+            "$AAPT2" dump permissions build/app/outputs/flutter-apk/app-release.apk | tee /tmp/apk-perms.txt
+            grep -q "android.permission.INTERNET" /tmp/apk-perms.txt
+          else
+            echo "aapt2 not found; verifying AndroidManifest.xml contains INTERNET"
+            grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml
+          fi
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kino-order-desk-apk
+          name: kino-order-desk-v1.0.1-apk
           path: build/app/outputs/flutter-apk/app-release.apk
